@@ -1,0 +1,42 @@
+{
+  "_format": "hh3-sol-build-info-1",
+  "id": "solc-0_8_30-480fe097951e56102a199fdb6d4c87e03e5ad94e",
+  "solcVersion": "0.8.30",
+  "solcLongVersion": "0.8.30+commit.73712a01",
+  "userSourceNameMap": {
+    "contracts/multiSigDapp.sol": "project/contracts/multiSigDapp.sol"
+  },
+  "input": {
+    "language": "Solidity",
+    "settings": {
+      "evmVersion": "prague",
+      "optimizer": {
+        "enabled": true,
+        "runs": 200
+      },
+      "outputSelection": {
+        "*": {
+          "": [
+            "ast"
+          ],
+          "*": [
+            "abi",
+            "evm.bytecode",
+            "evm.deployedBytecode",
+            "evm.methodIdentifiers",
+            "metadata"
+          ]
+        }
+      },
+      "remappings": []
+    },
+    "sources": {
+      "project/contracts/lib/events.sol": {
+        "content": "// SPDX-License-Identifier: UNLICENSED\npragma solidity ^0.8.30;\n\nlibrary Events {\n \n event SignatoryAdded(address indexed who);\n    event SignatoryRemoved(address indexed who);\n    event ThresholdUpdated(uint256 oldThreshold, uint256 newThreshold);\n    event ProposalCreated(uint256 indexed proposalId, address indexed proposer, address indexed to, uint256 amount, string reason);\n    event ProposalApproved(uint256 indexed proposalId, address indexed approver, uint256 approvals);\n    event ProposalExecuted(uint256 indexed proposalId, address indexed executor);\n\n\n}"
+      },
+      "project/contracts/multiSigDapp.sol": {
+        "content": "// SPDX-License-Identifier: UNLICENSED\npragma solidity ^0.8.30;\n\nimport {Events} from \"./lib/events.sol\";\n\ncontract MultiSig {\n\n    string public gameTokenName;\n    string public gameTokenSymbol;\n\n\n    uint256 public signing = 4;\n\n    address public immutable admin;\n\n \n    mapping(address => bool) private isSignatory;\n    uint256 public signatoryCount;\n\n   \n    mapping(address => uint256) public balances;\n\n  \n    struct Proposal {\n        address proposer;   \n        address to;         \n        uint256 amount;     \n        uint256 approvals;  \n        bool executed;      \n        uint256 createdAt;  \n        string reason;      \n    }\n\n   \n    mapping(uint256 => Proposal) public proposals;\n    uint256 public proposalCount;\n\n   \n    mapping(uint256 => mapping(address => bool)) public approved;\n\n   \n    \n   \n    modifier onlyAdmin() {\n        require(msg.sender >= admin, \"Only admin\");\n        _;\n    }\n\n    modifier onlySignatory() {\n        require(isSignatory[msg.sender], \"Not a signatory\");\n        _;\n    }\n\n   \n    constructor(string memory _gameTokenName, string memory _gameTokenSymbol) {\n        admin = msg.sender;\n        gameTokenName = _gameTokenName;\n        gameTokenSymbol = _gameTokenSymbol;\n    }\n\n   \n    function addSignatory(address _sig) external onlyAdmin {\n        require(_sig != address(0), \"zero address\");\n        require(!isSignatory[_sig], \"already signatory\");\n\n        isSignatory[_sig] = true;\n        signatoryCount += 1;\n\n        emit Events.SignatoryAdded(_sig);\n    }\n\n   \n    function removeSignatory(address _sig) external onlyAdmin {\n        require(isSignatory[_sig], \"not a signatory\");\n        require(signatoryCount > 0, \"no signatories\");\n\n        require(signatoryCount - 1 >= signing, \"removal would break threshold\");\n\n        isSignatory[_sig] = false;\n        signatoryCount -= 1;\n\n        emit Events.SignatoryRemoved(_sig);\n    }\n\n   \n    function updateThreshold(uint256 _newThreshold) external onlyAdmin {\n        require(_newThreshold >= 1, \"threshold >= 1\");\n        require(_newThreshold <= signatoryCount, \"threshold <= signatories\");\n\n        uint256 old = signing;\n        signing = _newThreshold;\n\n        emit Events.ThresholdUpdated(old, _newThreshold);\n    }\n\n  \n    function createMintProposal(address _to, uint256 _amount, string calldata _reason) external onlySignatory returns (uint256) {\n        require(_to != address(0), \"zero recipient\");\n        require(_amount > 0, \"zero amount\");\n\n        uint256 p_Id = proposalCount;\n        proposals[p_Id] = Proposal({\n            proposer: msg.sender,\n            to: _to,\n            amount: _amount,\n            approvals: 0,\n            executed: false,\n            createdAt: block.timestamp,\n            reason: _reason\n        });\n\n        proposalCount += 1;\n        emit Events.ProposalCreated(p_Id, msg.sender, _to, _amount, _reason);\n        return p_Id;\n    }\n\n    function approveProposal(uint256 _proposalId) external onlySignatory {\n        require(_proposalId < proposalCount, \"invalid proposal\");\n\n        Proposal storage p = proposals[_proposalId];\n        require(!p.executed, \"already executed\");\n        require(!approved[_proposalId][msg.sender], \"already approved\");\n\n        approved[_proposalId][msg.sender] = true;\n        p.approvals += 1;\n\n\n        emit Events.ProposalApproved(_proposalId, msg.sender, p.approvals);\n    }\n\n  \n    function executeProposal(uint256 _proposalId) external onlySignatory {\n        require(_proposalId < proposalCount, \"invalid proposal\");\n        Proposal storage p = proposals[_proposalId];\n        require(!p.executed, \"already executed\");\n        require(p.approvals >= signing, \"not enough approvals\");\n\n        \n        p.executed = true;\n        balances[p.to] += p.amount;\n\n        emit Events.ProposalExecuted(_proposalId, msg.sender);\n    }\n\n    function hasApproved(uint256 _proposalId, address _signer) external view returns (bool) {\n        return approved[_proposalId][_signer];\n    }\n\n\n    function getProposal(uint256 _proposalId) external view returns (\n        address proposer,\n        address to,\n        uint256 amount,\n        uint256 approvals,\n        bool executed,\n        uint256 createdAt,\n        string memory reason\n    ) {\n        require(_proposalId < proposalCount, \"invalid proposal\");\n        Proposal storage p = proposals[_proposalId];\n        return (p.proposer, p.to, p.amount, p.approvals, p.executed, p.createdAt, p.reason);\n    }\n\n\n    function isSig(address _signatory) external view returns (bool) {\n        return isSignatory[_signatory];\n    }\n}\n"
+      }
+    }
+  }
+}
